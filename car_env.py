@@ -8,11 +8,18 @@ import math
 import gymnasium as gym
 from gymnasium import spaces
 
+print('hello')
+
 
 SECONDS_PER_EPISODE = 10
+
+IMG_X = 160
+IMG_Y = 120
+
+
 def process_img(image):
     i = np.array(image.raw_data)
-    i2 = i.reshape((600, 800, 4))
+    i2 = i.reshape((IMG_Y, IMG_X, 4))
     i3 = i2[:,:,:3]
 
     return i3
@@ -22,6 +29,7 @@ def cv_display(i3):
     cv2.waitKey(1)
 
     return i3/255
+
 
 class CarEnv(gym.Env):
     collision_data = []
@@ -47,12 +55,13 @@ class CarEnv(gym.Env):
 
         self.vehicle_bp = self.world_bp.filter('vehicle.*.*')[0]
         self.cam_bp = self.world_bp.find('sensor.camera.rgb')
-        self.cam_bp.set_attribute('image_size_x', '800')
-        self.cam_bp.set_attribute('image_size_y', '600')
+        self.cam_bp.set_attribute('image_size_x', str(IMG_X))
+        self.cam_bp.set_attribute('image_size_y', str(IMG_Y))
         self.cam_bp.set_attribute('fov', '110')
         self.colsen_bp = self.world_bp.find('sensor.other.collision')
         self.lane_sensor_bp = self.world_bp.find('sensor.other.lane_invasion')
 
+        self._cleanup()
 
         self.vehicle = None
         self.rgb_cam = None
@@ -60,7 +69,7 @@ class CarEnv(gym.Env):
         self.image_queue = queue.Queue()
       
         self.observation_space = spaces.Dict({
-            "image": spaces.Box(low=0, high=255, shape=(3, 600, 800), dtype=np.uint8),
+            "image": spaces.Box(low=0, high=1, shape=(3, IMG_Y, IMG_X), dtype=np.float32),
             "velocity": spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32),  # vx, vy
             "lane_invasion": spaces.Discrete(2) 
         })
@@ -86,7 +95,7 @@ class CarEnv(gym.Env):
             lane_invaded = int(len(self.lane_invasion_data) > 0)
 
             obs = {
-                "image": img.astype(np.uint8),
+                "image": img.astype(np.float32) / 255.0,
                 "velocity": np.array([vx, vy], dtype=np.float32),
                 "lane_invasion": lane_invaded
             }
@@ -96,7 +105,7 @@ class CarEnv(gym.Env):
         except queue.Empty:
             print('empty queue')
             return {
-                "image": np.zeros((3, 600, 800), dtype=np.uint8),
+                "image": np.zeros((3, IMG_Y, IMG_X), dtype=np.float32),
                 "velocity": np.zeros((2,), dtype=np.float32),
                 "lane_invasion": 0
             }
@@ -117,16 +126,20 @@ class CarEnv(gym.Env):
         self._clear_image_queue()
 
         # Vehicle
-        spawn_point = random.choice(self.spawn_points)
-        self.vehicle = self.world.spawn_actor(self.vehicle_bp, spawn_point)
+        # spawn_point = random.choice(self.spawn_points)
+        for s in self.spawn_points:
+            self.vehicle = self.world.try_spawn_actor(self.vehicle_bp, s)
+            if self.vehicle:
+                self.spawn_point = s
+                break
 
         backward_offset = -3.0
-        spec_trans = spawn_point.location + spawn_point.get_forward_vector() * backward_offset
+        spec_trans = self.spawn_point.location + self.spawn_point.get_forward_vector() * backward_offset
 
         spec_trans.z += 2.0
         camera_rotation = carla.Rotation(
             pitch=-15.0,  # downward tilt
-            yaw=spawn_point.rotation.yaw,
+            yaw=self.spawn_point.rotation.yaw,
             roll=0.0
         )
 
@@ -156,7 +169,7 @@ class CarEnv(gym.Env):
         return self._get_obs(), {}
 
     def step(self, action):
-        print(f'step count {self.step_count}')
+        # print(f'step count {self.step_count}')
         self.step_count += 1
         steer = float(action[0])
         throttle = float(action[1])
@@ -204,7 +217,7 @@ class CarEnv(gym.Env):
             done = True
 
         obs = self._get_obs()
-        print(f'step {self.step_count} obs: {obs}')
+        # print(f'step {self.step_count} obs: {obs}')
 
         return obs, reward, done, False, {}
         
@@ -232,9 +245,10 @@ class CarEnv(gym.Env):
         self.sensor_list = []
 
 
-env = CarEnv()
-env.reset()
-env.vehicle.set_autopilot(True)
-# while True:
-#     env.display_rgb()
-#     env.world.tick()
+# env = CarEnv()
+#        #draw route
+# debug = env.world.debug
+# for i, sp in enumerate(env.spawn_points):
+#     debug.draw_string(sp.location, str(i), life_time=10)
+
+# time.sleep(10)
